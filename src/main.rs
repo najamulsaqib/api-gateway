@@ -1,70 +1,43 @@
-use axum::{
-    Router,
-    body::{Body, Bytes},
-    extract::State,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::get,
-};
-use reqwest::Client;
-use std::{convert::Infallible, time::Duration};
-use tokio_stream::StreamExt;
+mod config;
+mod controllers;
+mod helpers;
+mod routes;
+use crate::config::CONFIG;
+use axum::Router;
+use std::time::Duration;
 use tower_http::trace::TraceLayer;
-use tracing::Span;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                format!("{}=debug,tower_http=debug", env!("CARGO_CRATE_NAME")).into()
-            }),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
+    // Load environment variables from a .env file if present
+    dotenvy::dotenv().ok();
 
-    let client = Client::new();
+    let _logging_guard = helpers::logging::init_logging();
 
-    let app = Router::new()
-        .route("/", get(stream_reqwest_response))
-        .route("/stream", get(stream_some_data))
-        // Add some logging so we can see the streams going through
-        .layer(TraceLayer::new_for_http().on_body_chunk(
-            |chunk: &Bytes, _latency: Duration, _span: &Span| {
-                tracing::debug!("streaming {} bytes", chunk.len());
-            },
-        ))
-        .with_state(client);
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
-        .await
-        .unwrap();
-    tracing::debug!("listening on {}", listener.local_addr().unwrap());
-    axum::serve(listener, app).await.unwrap();
-}
-
-async fn stream_reqwest_response(State(client): State<Client>) -> Response {
-    let reqwest_response = match client.get("http://127.0.0.1:3000/stream").send().await {
-        Ok(res) => res,
-        Err(err) => {
-            tracing::error!(%err, "request failed");
-            return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+    // If debug is true, restart the server on exit
+    if CONFIG.debug {
+        loop {
+            tracing::info!("DEBUG=true: restarting server on exit");
+            run_server().await;
+            //INFO: wait a bit before restarting
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
-    };
-
-    let mut response_builder = Response::builder().status(reqwest_response.status());
-    *response_builder.headers_mut().unwrap() = reqwest_response.headers().clone();
-    response_builder
-        .body(Body::from_stream(reqwest_response.bytes_stream()))
-        // This unwrap is fine because the body is empty here
-        .unwrap()
+    } else {
+        run_server().await;
+    }
 }
 
-async fn stream_some_data() -> Body {
-    let stream = tokio_stream::iter(0..5)
-        .throttle(Duration::from_secs(1))
-        .map(|n| n.to_string())
-        .map(Ok::<_, Infallible>);
-    Body::from_stream(stream)
+async fn run_server() {
+    let app = Router::new()
+        .nest("/api", routes::router())
+        .fallback(helpers::not_found::handler_404)
+        .layer(TraceLayer::new_for_http());
+
+    let listener = tokio::net::TcpListener::bind(&CONFIG.host).await.unwrap();
+    tracing::info!(
+        "bound to {} (use {} to call APIs)",
+        listener.local_addr().unwrap(),
+        CONFIG.host
+    );
+    axum::serve(listener, app).await.unwrap();
 }
