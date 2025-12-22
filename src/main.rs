@@ -1,10 +1,11 @@
 mod config;
 mod controllers;
+mod errors;
 mod helpers;
 mod routes;
 use crate::config::CONFIG;
 use axum::Router;
-use tower_http::trace::TraceLayer;
+use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
 #[tokio::main]
 async fn main() {
@@ -20,7 +21,8 @@ async fn run_server() {
     let app = Router::new()
         .nest("/api", routes::router())
         .fallback(helpers::not_found::handler_404)
-        .layer(TraceLayer::new_for_http());
+        .layer(TraceLayer::new_for_http())
+        .layer(CorsLayer::permissive());
 
     let listener = tokio::net::TcpListener::bind(&CONFIG.host).await.unwrap();
     tracing::info!(

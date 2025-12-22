@@ -1,9 +1,11 @@
 #![allow(unused)]
+use crate::errors::AppError;
+use bytes::Bytes;
 use reqwest::{
-    Client,
+    Client, Method, StatusCode,
     header::{HeaderMap as ReqwestHeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::error::Error;
 
@@ -49,55 +51,61 @@ pub async fn api_request(
     headers: Option<HashMap<String, String>>,
     body: Option<Value>,
     query: Option<Value>,
-) -> Result<Value, Box<dyn Error>> {
+) -> Result<(StatusCode, Value), AppError> {
     let client = Client::new();
+
     let mut request_builder = match method.to_uppercase().as_str() {
         "GET" => client.get(url),
         "POST" => client.post(url),
         "PUT" => client.put(url),
         "DELETE" => client.delete(url),
         "PATCH" => client.patch(url),
-        _ => return Err("Unsupported HTTP method".into()),
+        _ => {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "Unsupported HTTP method"
+            )));
+        }
     };
 
-    // Add custom headers if provided
+    // Headers
     if let Some(header_map) = headers {
-        let mut reqwest_headers = ReqwestHeaderMap::new();
+        let mut reqwest_headers = reqwest::header::HeaderMap::new();
         for (key, value) in header_map {
-            if let (Ok(header_name), Ok(header_value)) = (
-                HeaderName::from_bytes(key.as_bytes()),
-                HeaderValue::from_str(&value),
+            if let (Ok(name), Ok(val)) = (
+                reqwest::header::HeaderName::from_bytes(key.as_bytes()),
+                reqwest::header::HeaderValue::from_str(&value),
             ) {
-                reqwest_headers.insert(header_name, header_value);
+                reqwest_headers.insert(name, val);
             }
         }
         request_builder = request_builder.headers(reqwest_headers);
     }
 
-    // Add query parameters if provided
-    if let Some(query_value) = query {
-        if !query_value.is_null() {
-            if let Some(query_obj) = query_value.as_object() {
-                if !query_obj.is_empty() {
-                    let query_params: HashMap<String, String> = query_obj
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.to_string().trim_matches('"').to_string()))
-                        .collect();
-                    request_builder = request_builder.query(&query_params);
-                }
-            }
-        }
+    // Query params
+    if let Some(query_value) = query.and_then(|q| q.as_object().cloned()) {
+        let query_params: HashMap<String, String> = query_value
+            .into_iter()
+            .map(|(k, v)| (k, v.as_str().unwrap_or(&v.to_string()).to_string()))
+            .collect();
+        request_builder = request_builder.query(&query_params);
     }
 
-    let request = if let Some(body) = body {
-        request_builder.json(&body)
+    // Body
+    if let Some(body) = body {
+        request_builder = request_builder.json(&body);
+    }
+
+    let response = request_builder.send().await?;
+    let status = response.status();
+    let body_bytes = response.bytes().await?;
+    let body_json: Value = if body_bytes.is_empty() {
+        Value::Null
     } else {
-        request_builder
+        serde_json::from_slice(&body_bytes)
+            .unwrap_or_else(|_| json!({ "message": String::from_utf8_lossy(&body_bytes).to_string(), "success": false }))
     };
 
-    let response = request.send().await?;
-    let json: Value = response.json().await?;
-    Ok(json)
+    Ok((status, body_json))
 }
 
 // Builder pattern for API requests
@@ -142,7 +150,7 @@ impl ApiRequestBuilder {
         self
     }
 
-    pub async fn send(self) -> Result<Value, Box<dyn Error>> {
+    pub async fn send(self) -> Result<(StatusCode, Value), AppError> {
         api_request(&self.method, &self.url, self.headers, self.body, self.query).await
     }
 }

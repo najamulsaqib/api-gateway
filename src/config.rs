@@ -13,7 +13,7 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Self {
         let host = env::var("HOST")
-            .unwrap_or_else(|_| "localhost:5011".to_string())
+            .unwrap_or_else(|_| "0.0.0.0:5011".to_string())
             .trim()
             .to_string();
 
