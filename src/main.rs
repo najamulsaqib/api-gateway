@@ -4,7 +4,6 @@ mod helpers;
 mod routes;
 use crate::config::CONFIG;
 use axum::Router;
-use std::time::Duration;
 use tower_http::trace::TraceLayer;
 
 #[tokio::main]
@@ -14,17 +13,7 @@ async fn main() {
 
     let _logging_guard = helpers::logging::init_logging();
 
-    // If debug is true, restart the server on exit
-    if CONFIG.debug {
-        loop {
-            tracing::info!("DEBUG=true: restarting server on exit");
-            run_server().await;
-            //INFO: wait a bit before restarting
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    } else {
-        run_server().await;
-    }
+    run_server().await;
 }
 
 async fn run_server() {

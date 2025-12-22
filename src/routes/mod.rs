@@ -4,5 +4,7 @@ pub mod user; // kept for future use
 use axum::Router;
 
 pub fn router() -> Router {
-    Router::new().merge(health::router())
+    Router::new()
+        .nest("/health", health::router())
+        .nest("/user", user::router())
 }

@@ -19,6 +19,7 @@ dependencies = [
  "dotenvy",
  "once_cell",
  "reqwest",
+ "serde",
  "serde_json",
  "strip-ansi-escapes",
  "tokio",

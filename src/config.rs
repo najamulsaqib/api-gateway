@@ -1,3 +1,4 @@
+#![allow(unused)]
 use once_cell::sync::Lazy;
 use std::env;
 
@@ -6,6 +7,7 @@ pub struct Config {
     pub host: String,
     pub debug: bool,
     pub public_coffee_api_base_url: String,
+    pub public_user_api_base_url: String,
 }
 
 impl Config {
@@ -27,10 +29,16 @@ impl Config {
             .trim()
             .to_string();
 
+        let public_user_api_base_url = env::var("PUBLIC_USER_API_BASE_URL")
+            .unwrap_or_else(|_| "".to_string())
+            .trim()
+            .to_string();
+
         Config {
             host,
             debug,
             public_coffee_api_base_url,
+            public_user_api_base_url,
         }
     }
 }
